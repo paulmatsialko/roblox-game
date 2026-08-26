@@ -1,0 +1,190 @@
+--!strict
+-- Deliberately ugly. This is a gray-box UI whose only job is to let you find
+-- out whether the round loop is fun. Do not spend time on it yet.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+
+local player = Players.LocalPlayer
+local mySeat: string? = nil
+local voted = false
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "RoundUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function label(name: string, size: UDim2, pos: UDim2, textSize: number): TextLabel
+	local t = Instance.new("TextLabel")
+	t.Name = name
+	t.Size = size
+	t.Position = pos
+	t.BackgroundTransparency = 0.35
+	t.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+	t.TextColor3 = Color3.fromRGB(240, 240, 240)
+	t.TextSize = textSize
+	t.Font = Enum.Font.GothamMedium
+	t.TextWrapped = true
+	t.Text = ""
+	t.Parent = gui
+	return t
+end
+
+local status = label("Status", UDim2.new(1, -40, 0, 40), UDim2.new(0, 20, 0, 20), 18)
+local promptLabel = label("Prompt", UDim2.new(1, -40, 0, 60), UDim2.new(0, 20, 0, 70), 24)
+
+local board = Instance.new("ScrollingFrame")
+board.Size = UDim2.new(1, -40, 1, -260)
+board.Position = UDim2.new(0, 20, 0, 145)
+board.BackgroundTransparency = 1
+board.ScrollBarThickness = 6
+board.CanvasSize = UDim2.new()
+board.AutomaticCanvasSize = Enum.AutomaticSize.Y
+board.Parent = gui
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 6)
+listLayout.Parent = board
+
+local answerBox = Instance.new("TextBox")
+answerBox.Size = UDim2.new(1, -140, 0, 44)
+answerBox.Position = UDim2.new(0, 20, 1, -80)
+answerBox.PlaceholderText = "type your answer..."
+answerBox.Text = ""
+answerBox.TextSize = 20
+answerBox.Font = Enum.Font.Gotham
+answerBox.ClearTextOnFocus = false
+answerBox.Visible = false
+answerBox.Parent = gui
+
+local sendButton = Instance.new("TextButton")
+sendButton.Size = UDim2.new(0, 100, 0, 44)
+sendButton.Position = UDim2.new(1, -120, 1, -80)
+sendButton.Text = "send"
+sendButton.TextSize = 20
+sendButton.Font = Enum.Font.GothamBold
+sendButton.Visible = false
+sendButton.Parent = gui
+
+local function clearBoard()
+	for _, child in board:GetChildren() do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+end
+
+local function submitAnswer()
+	local text = answerBox.Text
+	if #text == 0 then
+		return
+	end
+	Remotes.SubmitAnswer:FireServer(text)
+	answerBox.Visible = false
+	sendButton.Visible = false
+	status.Text = "answer locked in. waiting for everyone else..."
+end
+
+sendButton.Activated:Connect(submitAnswer)
+answerBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		submitAnswer()
+	end
+end)
+
+local function showBoard(entries: { any }, clickable: boolean)
+	clearBoard()
+	for index, entry in entries do
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, 0, 0, 46)
+		row.LayoutOrder = index
+		row.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+		row.TextColor3 = Color3.fromRGB(240, 240, 240)
+		row.Font = Enum.Font.Gotham
+		row.TextSize = 18
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.Text = `  {entry.seat}:  {entry.text}`
+		row.AutoButtonColor = clickable
+		row.Parent = board
+
+		if clickable then
+			row.Activated:Connect(function()
+				if voted or entry.seat == mySeat then
+					return
+				end
+				voted = true
+				Remotes.SubmitVote:FireServer(entry.seat)
+				status.Text = `you accused {entry.seat}. waiting on the others...`
+			end)
+		end
+	end
+end
+
+Remotes.RoundState.OnClientEvent:Connect(function(data)
+	-- Countdown pings carry only a tick.
+	if data.tick and not data.phase then
+		return
+	end
+
+	if data.phase == "INTERMISSION" then
+		clearBoard()
+		promptLabel.Text = ""
+		status.Text = data.message or "next round starting..."
+
+	elseif data.phase == "ANSWER" then
+		if data.prompt then
+			clearBoard()
+			voted = false
+			mySeat = data.seat
+			promptLabel.Text = data.prompt
+			answerBox.Text = ""
+			answerBox.Visible = true
+			sendButton.Visible = true
+			status.Text = `you are {data.seat}. answer the prompt.`
+		elseif data.tick and answerBox.Visible then
+			status.Text = `you are {mySeat}. {data.tick}s left.`
+		end
+
+	elseif data.phase == "REVEAL" then
+		answerBox.Visible = false
+		sendButton.Visible = false
+		status.Text = "here's what everyone said. one of them might be the bot."
+		showBoard(data.board, false)
+
+	elseif data.phase == "VOTE" then
+		if data.board then
+			status.Text = "click the answer you think came from the bot"
+			showBoard(data.board, true)
+		elseif data.tick and not voted then
+			status.Text = `click the bot. {data.tick}s left.`
+		end
+
+	elseif data.phase == "RESULT" then
+		clearBoard()
+		local lines = {}
+		if data.botSeat then
+			table.insert(lines, `the bot was {data.botSeat}`)
+		else
+			table.insert(lines, "there was no bot this round")
+		end
+		table.insert(lines, if data.detectivesWin then "detectives win" else "the bot got away")
+		if data.accused then
+			table.insert(lines, `the lobby voted out {data.accused}`)
+		end
+		status.Text = table.concat(lines, "  ·  ")
+
+		local reveal = {}
+		for _, entry in data.reveal do
+			table.insert(reveal, {
+				seat = entry.seat,
+				text = if entry.seat == data.botSeat then "THE BOT" else entry.name,
+			})
+		end
+		if data.botSeat then
+			table.insert(reveal, { seat = data.botSeat, text = "THE BOT" })
+		end
+		showBoard(reveal, false)
+	end
+end)
