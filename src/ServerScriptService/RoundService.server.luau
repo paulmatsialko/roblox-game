@@ -130,11 +130,17 @@ local function runRound()
 	end
 
 	if botSeat then
-		local taken = {}
-		for _, text in answerOf do
-			taken[string.lower(text)] = true
+		-- Once in a while the bot just says nothing, like a human who timed out,
+		-- so a "(said nothing)" seat can't be read as guaranteed-human.
+		if rng:NextNumber() < Config.BotSilenceChance then
+			answerOf[botSeat] = Config.NoAnswerText
+		else
+			local taken = {}
+			for _, text in answerOf do
+				taken[string.lower(text)] = true
+			end
+			answerOf[botSeat] = pickBotAnswer(taken)
 		end
-		answerOf[botSeat] = pickBotAnswer(taken)
 	end
 
 	-- REVEAL -------------------------------------------------------------
@@ -163,12 +169,25 @@ local function runRound()
 		tally[seat] = (tally[seat] or 0) + 1
 	end
 
-	local accused, best = nil, 0
-	for seat, count in tally do
-		if count > best then
-			accused, best = seat, count
+	-- Most-accused seat. `tally` iteration order is undefined, so the top score
+	-- is found first, then the seats holding it — a tie for the top is a SPLIT
+	-- lobby: nobody is voted out and the detectives get no lucky win off it.
+	-- (The old `count > best` pass silently resolved a tie to whichever seat
+	-- iteration happened to reach first.)
+	local top = 0
+	for _, count in tally do
+		if count > top then
+			top = count
 		end
 	end
+	local leaders = {}
+	for seat, count in tally do
+		if count == top then
+			table.insert(leaders, seat)
+		end
+	end
+	local accused = if #leaders == 1 then leaders[1] else nil
+	local tied = #leaders > 1
 
 	local reveal = {}
 	for player, seat in seatOf do
@@ -178,10 +197,12 @@ local function runRound()
 	broadcast("RESULT", {
 		botSeat = botSeat,
 		accused = accused,
+		tied = tied,
 		tally = tally,
 		reveal = reveal,
 		-- Detectives only win by naming the bot. Voting someone out on a
-		-- bot-free round is a loss, which is what makes those rounds tense.
+		-- bot-free round is a loss, and a split vote (no clear accusation) is
+		-- not a win either — accused is nil there, so this stays false.
 		detectivesWin = (botSeat ~= nil and accused == botSeat),
 		seconds = Config.IntermissionSeconds,
 	})

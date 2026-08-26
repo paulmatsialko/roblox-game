@@ -32,7 +32,11 @@ HERE = pathlib.Path(__file__).parent
 DEFAULT_RAW = HERE / "answers_raw.json"
 DEFAULT_OUT = HERE.parent / "src" / "ServerStorage" / "AnswerBank.luau"
 
-DEFAULT_MODEL = "claude-opus-5"
+# Haiku 4.5 — the cheapest current model ($1/$5 per 1M in/out, ~5x cheaper than
+# Opus). This task is short, high-volume, and human-reviewed, so the persona doc
+# does the steering and a bigger model buys nothing. Override with --model if a
+# particular prompt ever needs more range.
+DEFAULT_MODEL = "claude-haiku-4-5"
 BATCH = 25  # answers per API call
 
 

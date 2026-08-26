@@ -9,6 +9,11 @@ return {
 	-- round has a bot, players solve it by elimination instead of by reading.
 	BotChance = 0.75,
 
+	-- Chance the bot answers with nothing at all, like a human who ran out of
+	-- time. Small on purpose: its only job is to break the tell that a
+	-- "(said nothing)" seat is guaranteed to be human.
+	BotSilenceChance = 0.12,
+
 	AnswerSeconds = 45,
 	VoteSeconds = 30,
 	RevealSeconds = 10,

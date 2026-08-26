@@ -172,6 +172,8 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 		table.insert(lines, if data.detectivesWin then "detectives win" else "the bot got away")
 		if data.accused then
 			table.insert(lines, `the lobby voted out {data.accused}`)
+		elseif data.tied then
+			table.insert(lines, "the vote was split — no one was voted out")
 		end
 		status.Text = table.concat(lines, "  ·  ")
 
