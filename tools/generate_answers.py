@@ -49,7 +49,11 @@ def load_persona() -> str:
 
 
 def load_prompts() -> List[str]:
-    return json.loads((HERE / "prompts.json").read_text(encoding="utf-8"))
+    # Entries are {text, category} objects (category is authoring metadata for
+    # the future packs); a plain string is still accepted for back-compat. The
+    # generator only needs the text.
+    raw = json.loads((HERE / "prompts.json").read_text(encoding="utf-8"))
+    return [p if isinstance(p, str) else p["text"] for p in raw]
 
 
 def clean(answers: List[str]) -> List[str]:

@@ -169,7 +169,10 @@ def check_bank(bank: Dict[str, List[str]]) -> Tuple[List[str], List[str]]:
 def load_prompts() -> List[str]:
     if not PROMPTS_PATH.exists():
         return []
-    return json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
+    # {text, category} objects (or plain strings, for back-compat) — the
+    # coverage check keys off the prompt text.
+    raw = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
+    return [p if isinstance(p, str) else p["text"] for p in raw]
 
 
 def report(name: str, bank: Dict[str, List[str]]) -> int:

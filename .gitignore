@@ -28,8 +28,10 @@ dist/
 # --- Python tools ------------------------------------------------------
 __pycache__/
 *.pyc
+.venv/
 
 # --- OS ----------------------------------------------------------------
 .DS_Store
 Thumbs.db
 desktop.ini
+answers_review.txt
