@@ -1,0 +1,31 @@
+# --- Secrets -----------------------------------------------------------
+# The proxy holds the Anthropic API key. It must never reach the repo.
+.env
+.env.*
+!.env.example
+*.key
+secrets.json
+
+# --- Roblox ------------------------------------------------------------
+# Place files are build output when using Rojo; lock files never belong here.
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+/build/
+sourcemap.json
+
+# Wally / Rojo dependencies (wally.lock IS committed)
+/Packages/
+/ServerPackages/
+/DevPackages/
+
+# --- Proxy (node) ------------------------------------------------------
+node_modules/
+dist/
+*.log
+
+# --- OS ----------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
