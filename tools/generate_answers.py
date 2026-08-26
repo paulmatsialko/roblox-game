@@ -23,9 +23,10 @@ import pathlib
 import sys
 from typing import List
 
-import anthropic
-from dotenv import load_dotenv
 from pydantic import BaseModel
+
+# `anthropic` and `dotenv` are imported inside generate() on purpose: `build`
+# only reshapes a local JSON file and must work with no SDK installed.
 
 HERE = pathlib.Path(__file__).parent
 DEFAULT_RAW = HERE / "answers_raw.json"
@@ -63,6 +64,9 @@ def clean(answers: List[str]) -> List[str]:
 
 
 def generate(args) -> None:
+    import anthropic
+    from dotenv import load_dotenv
+
     load_dotenv(HERE / ".env")
     client = anthropic.Anthropic()
     persona = load_persona()
