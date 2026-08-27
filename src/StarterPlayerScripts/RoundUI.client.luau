@@ -32,8 +32,27 @@ local function label(name: string, size: UDim2, pos: UDim2, textSize: number): T
 	return t
 end
 
-local status = label("Status", UDim2.new(1, -40, 0, 40), UDim2.new(0, 20, 0, 20), 18)
+local status = label("Status", UDim2.new(1, -240, 0, 40), UDim2.new(0, 20, 0, 20), 18)
+local hud = label("Hud", UDim2.new(0, 180, 0, 40), UDim2.new(1, -200, 0, 20), 18)
 local promptLabel = label("Prompt", UDim2.new(1, -40, 0, 60), UDim2.new(0, 20, 0, 70), 24)
+
+local myPoints = 0
+local function updateHud(round: number?, roundsPerMatch: number?)
+	local roundPart = if round then `round {round}/{roundsPerMatch}  ·  ` else ""
+	hud.Text = `{roundPart}{myPoints} pts`
+end
+updateHud(nil, nil)
+
+-- Pull my own score out of a server standings list (matched by UserId, since
+-- display names are not unique).
+local function readMyPoints(scores: { any })
+	for _, row in scores do
+		if row.userId == player.UserId then
+			myPoints = row.points
+			return
+		end
+	end
+end
 
 local board = Instance.new("ScrollingFrame")
 board.Size = UDim2.new(1, -40, 1, -260)
@@ -138,6 +157,10 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			clearBoard()
 			voted = false
 			mySeat = data.seat
+			if data.round == 1 then
+				myPoints = 0 -- fresh match; the server reset its table at podium
+			end
+			updateHud(data.round, data.roundsPerMatch)
 			promptLabel.Text = data.prompt
 			answerBox.Text = ""
 			answerBox.Visible = true
@@ -163,6 +186,10 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 
 	elseif data.phase == "RESULT" then
 		clearBoard()
+		if data.scores then
+			readMyPoints(data.scores)
+			updateHud(data.round, data.roundsPerMatch)
+		end
 		local lines = {}
 		if data.botSeat then
 			table.insert(lines, `the bot was {data.botSeat}`)
@@ -174,6 +201,9 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			table.insert(lines, `the lobby voted out {data.accused}`)
 		elseif data.tied then
 			table.insert(lines, "the vote was split — no one was voted out")
+		end
+		if data.scorers and #data.scorers > 0 then
+			table.insert(lines, `+points: {table.concat(data.scorers, ", ")}`)
 		end
 		status.Text = table.concat(lines, "  ·  ")
 
@@ -188,5 +218,20 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			table.insert(reveal, { seat = data.botSeat, text = "THE BOT" })
 		end
 		showBoard(reveal, false)
+
+	elseif data.phase == "PODIUM" then
+		clearBoard()
+		answerBox.Visible = false
+		sendButton.Visible = false
+		promptLabel.Text = "match over!"
+		local winner = data.scores[1]
+		status.Text = if winner and winner.points > 0
+			then `{winner.name} wins the match with {winner.points} pts`
+			else "nobody scored — the bots are among us"
+		local rows = {}
+		for rank, row in data.scores do
+			table.insert(rows, { seat = `#{rank}`, text = `{row.name} — {row.points} pts` })
+		end
+		showBoard(rows, false)
 	end
 end)

@@ -2,6 +2,7 @@
 -- The round loop. Everything the players experience happens here.
 --
 --   INTERMISSION -> ANSWER -> REVEAL -> VOTE -> RESULT -> (repeat)
+--   ...and every RoundsPerMatch rounds: -> PODIUM -> points reset -> new match
 --
 -- The "bot" is not an AI at runtime. It is a seat that draws from a bank of
 -- pre-generated, human-reviewed answers (see tools/generate_answers.py). From
@@ -24,6 +25,11 @@ local seatOf: { [Player]: string } = {}
 local answerOf: { [string]: string } = {} -- seat -> answer text
 local voteOf: { [Player]: string } = {}   -- voter -> seat they accused
 local botSeat: string? = nil
+
+-- Match state. Unlike seats, points follow the PLAYER across the round
+-- reshuffles; a match is RoundsPerMatch rounds, then a podium and a reset.
+local matchRound = 0
+local pointsOf: { [Player]: number } = {}
 
 local promptList: { string } = {}
 for key in AnswerBank do
@@ -65,6 +71,22 @@ local function activePlayers(): { Player }
 	return list
 end
 
+-- Standings sorted best-first, safe to send to clients. UserId lets each
+-- client find its own row without trusting display names to be unique.
+local function standings(): { { name: string, userId: number, points: number } }
+	local rows = {}
+	for player, points in pointsOf do
+		table.insert(rows, { name = player.DisplayName, userId = player.UserId, points = points })
+	end
+	table.sort(rows, function(a, b)
+		if a.points ~= b.points then
+			return a.points > b.points
+		end
+		return a.name < b.name -- stable display order among ties
+	end)
+	return rows
+end
+
 local function pickBotAnswer(taken: { [string]: boolean }): string
 	local options = shuffled(AnswerBank[prompt])
 	for _, candidate in options do
@@ -78,6 +100,12 @@ end
 local function runRound()
 	local players = activePlayers()
 	if #players < Config.MinPlayers then
+		if #players == 0 then
+			-- Lobby emptied out: a fresh crowd should not inherit round 6/8 of a
+			-- match nobody here played.
+			matchRound = 0
+			pointsOf = {}
+		end
 		broadcast("INTERMISSION", {
 			message = `waiting for players ({#players}/{Config.MinPlayers})`,
 		})
@@ -88,6 +116,12 @@ local function runRound()
 	-- Reset.
 	seatOf, answerOf, voteOf, botSeat = {}, {}, {}, nil
 	prompt = promptList[rng:NextInteger(1, #promptList)]
+	matchRound += 1
+
+	-- Late joiners enter the match mid-stream at zero.
+	for _, player in players do
+		pointsOf[player] = pointsOf[player] or 0
+	end
 
 	-- Assign anonymous seats. Shuffling both lists means seat colour carries no
 	-- information across rounds — "Red" is a different person every time.
@@ -111,6 +145,8 @@ local function runRound()
 			prompt = prompt,
 			seat = seat,
 			seconds = Config.AnswerSeconds,
+			round = matchRound,
+			roundsPerMatch = Config.RoundsPerMatch,
 		})
 	end
 	countdown(Config.AnswerSeconds, "ANSWER", function()
@@ -194,6 +230,20 @@ local function runRound()
 		table.insert(reveal, { seat = seat, name = player.DisplayName })
 	end
 
+	-- Scoring (DESIGN.md step 1): the only rule so far is +PointsCorrectVote
+	-- for voting the actual bot. In a bot-free round nobody can score — the
+	-- "no bot" vote option that fixes that is step 2.
+	local scorers = {}
+	if botSeat then
+		for player, seat in voteOf do
+			if seat == botSeat and pointsOf[player] then
+				pointsOf[player] += Config.PointsCorrectVote
+				table.insert(scorers, player.DisplayName)
+			end
+		end
+		table.sort(scorers)
+	end
+
 	broadcast("RESULT", {
 		botSeat = botSeat,
 		accused = accused,
@@ -204,9 +254,24 @@ local function runRound()
 		-- bot-free round is a loss, and a split vote (no clear accusation) is
 		-- not a win either — accused is nil there, so this stays false.
 		detectivesWin = (botSeat ~= nil and accused == botSeat),
+		scorers = scorers,
+		scores = standings(),
+		round = matchRound,
+		roundsPerMatch = Config.RoundsPerMatch,
 		seconds = Config.IntermissionSeconds,
 	})
 	task.wait(Config.IntermissionSeconds)
+
+	-- PODIUM -------------------------------------------------------------
+	if matchRound >= Config.RoundsPerMatch then
+		broadcast("PODIUM", {
+			scores = standings(),
+			seconds = Config.PodiumSeconds,
+		})
+		task.wait(Config.PodiumSeconds)
+		matchRound = 0
+		pointsOf = {}
+	end
 end
 
 Remotes.SubmitAnswer.OnServerEvent:Connect(function(player, text)
@@ -237,6 +302,7 @@ end)
 Players.PlayerRemoving:Connect(function(player)
 	seatOf[player] = nil
 	voteOf[player] = nil
+	pointsOf[player] = nil
 end)
 
 while true do

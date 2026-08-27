@@ -19,6 +19,12 @@ return {
 	RevealSeconds = 10,
 	IntermissionSeconds = 8,
 
+	-- Match arc (DESIGN.md, step 1). A match is a fixed number of rounds, then
+	-- a podium and a points reset — the "one more game" hook.
+	RoundsPerMatch = 8,
+	PointsCorrectVote = 3,
+	PodiumSeconds = 12,
+
 	-- Anonymous per-round identities. Real usernames are never shown until the
 	-- result phase; this is what kills profile-sniping and friend collusion.
 	SeatNames = {
