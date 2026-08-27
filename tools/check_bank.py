@@ -200,12 +200,50 @@ def report(name: str, bank: Dict[str, List[str]]) -> int:
     return len(hard)
 
 
+REVIEW_PATH = HERE / "answers_review.txt"
+
+
+def write_review(bank: Dict[str, List[str]]) -> None:
+    """Dump the bank as a flat, readable file for the human review gate.
+
+    Regenerable on purpose: this file is gitignored, so it does not travel
+    between machines and must be reproducible from answers_raw.json alone.
+    Mark cuts by deleting lines, then feed the file back in.
+    """
+    _, soft = check_bank(bank)
+    flagged = {line.split('"')[1] for line in soft if '"' in line}
+
+    out = [
+        "ANSWER BANK REVIEW",
+        f"{len(bank)} prompts, {sum(len(v) for v in bank.values())} answers",
+        "",
+        "Delete any line you would not ship to players. Lines marked <-- FLAG",
+        "tripped a soft check and are worth a second look. Everything here is",
+        "AI-generated, so this pass is the content-responsibility gate.",
+        "",
+    ]
+    for prompt, answers in bank.items():
+        out.append(f"## {prompt}")
+        for answer in answers:
+            mark = "   <-- FLAG" if answer in flagged else ""
+            out.append(f"    {answer}{mark}")
+        out.append("")
+
+    REVIEW_PATH.write_text("\n".join(out), encoding="utf-8")
+    print(f"wrote {REVIEW_PATH.name} — review it, delete bad lines, then rebuild")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--raw", action="store_true", help="check only answers_raw.json")
     ap.add_argument("--built", action="store_true", help="check only AnswerBank.luau")
     ap.add_argument("--advisory-ok", action="store_true", help="report but never exit non-zero")
+    ap.add_argument("--write-review", action="store_true",
+                    help="also dump answers_review.txt for the human review pass")
     args = ap.parse_args()
+
+    if args.write_review and RAW_PATH.exists():
+        write_review(json.loads(RAW_PATH.read_text(encoding="utf-8")))
 
     both = not (args.raw or args.built)
     hard_total = 0
