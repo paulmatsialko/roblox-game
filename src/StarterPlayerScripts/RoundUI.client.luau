@@ -5,6 +5,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
@@ -78,6 +79,13 @@ answerBox.ClearTextOnFocus = false
 answerBox.Visible = false
 answerBox.Parent = gui
 
+-- Mirror the server's cap live so nobody types past what will be kept.
+answerBox:GetPropertyChangedSignal("Text"):Connect(function()
+	if #answerBox.Text > Config.MaxAnswerLength then
+		answerBox.Text = string.sub(answerBox.Text, 1, Config.MaxAnswerLength)
+	end
+end)
+
 local sendButton = Instance.new("TextButton")
 sendButton.Size = UDim2.new(0, 100, 0, 44)
 sendButton.Position = UDim2.new(1, -120, 1, -80)
@@ -139,6 +147,30 @@ local function showBoard(entries: { any }, clickable: boolean)
 			end)
 		end
 	end
+
+	-- The "no bot" call (DESIGN.md step 2) — one more choice under the seats,
+	-- visually distinct so it never reads as a ninth player.
+	if clickable then
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, 0, 0, 46)
+		row.LayoutOrder = #entries + 1
+		row.BackgroundColor3 = Color3.fromRGB(20, 36, 28)
+		row.TextColor3 = Color3.fromRGB(200, 240, 210)
+		row.Font = Enum.Font.GothamBold
+		row.TextSize = 18
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.Text = "  no bot this round — every answer is human"
+		row.AutoButtonColor = true
+		row.Parent = board
+		row.Activated:Connect(function()
+			if voted then
+				return
+			end
+			voted = true
+			Remotes.SubmitVote:FireServer(Config.NoBotVote)
+			status.Text = "you called no bot. waiting on the others..."
+		end)
+	end
 end
 
 Remotes.RoundState.OnClientEvent:Connect(function(data)
@@ -178,10 +210,10 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 
 	elseif data.phase == "VOTE" then
 		if data.board then
-			status.Text = "click the answer you think came from the bot"
+			status.Text = "click the bot's answer — or call no bot"
 			showBoard(data.board, true)
 		elseif data.tick and not voted then
-			status.Text = `click the bot. {data.tick}s left.`
+			status.Text = `vote the bot, or call no bot. {data.tick}s left.`
 		end
 
 	elseif data.phase == "RESULT" then
@@ -193,11 +225,24 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 		local lines = {}
 		if data.botSeat then
 			table.insert(lines, `the bot was {data.botSeat}`)
+			if data.lobbyCalledNoBot then
+				table.insert(lines, "the lobby called no-bot — the bot escaped")
+			elseif data.detectivesWin then
+				table.insert(lines, "detectives win")
+			else
+				table.insert(lines, "the bot got away")
+			end
 		else
-			table.insert(lines, "there was no bot this round")
+			table.insert(lines, "no bot — every answer was human")
+			if data.lobbyCalledNoBot then
+				table.insert(lines, "the lobby called it")
+			elseif data.accused == data.ghostSeat and data.accused ~= nil then
+				table.insert(lines, `{data.accused} was a real answer from another lobby`)
+			elseif data.accused then
+				table.insert(lines, `the lobby voted out a human`)
+			end
 		end
-		table.insert(lines, if data.detectivesWin then "detectives win" else "the bot got away")
-		if data.accused then
+		if data.accused and data.botSeat then
 			table.insert(lines, `the lobby voted out {data.accused}`)
 		elseif data.tied then
 			table.insert(lines, "the vote was split — no one was voted out")
@@ -211,11 +256,13 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 		for _, entry in data.reveal do
 			table.insert(reveal, {
 				seat = entry.seat,
-				text = if entry.seat == data.botSeat then "THE BOT" else entry.name,
+				text = entry.name,
 			})
 		end
 		if data.botSeat then
 			table.insert(reveal, { seat = data.botSeat, text = "THE BOT" })
+		elseif data.ghostSeat then
+			table.insert(reveal, { seat = data.ghostSeat, text = "a human, from another lobby" })
 		end
 		showBoard(reveal, false)
 

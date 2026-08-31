@@ -8,23 +8,38 @@
 -- pre-generated, human-reviewed answers (see tools/generate_answers.py). From
 -- the players' side that is indistinguishable, because in a prompt round the
 -- bot is not reacting to anything — it just answers the prompt like everyone.
+--
+-- THE GHOST SEAT (DESIGN.md amendment, 2026-08-31): every round shows exactly
+-- humans+1 answers. The extra seat is the bot OR a "ghost" — a real human
+-- answer from GhostBank — so counting the board against the player list
+-- reveals nothing, and "no bot" means "every answer here was written by a
+-- person".
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local AnswerBank = require(ServerStorage.AnswerBank)
+local GhostBank = require(ServerStorage.GhostBank)
 
 local rng = Random.new()
+
+-- Short matches in Studio so every playtest reaches the podium; live servers
+-- use the real arc.
+local ROUNDS_PER_MATCH = if RunService:IsStudio()
+	then Config.StudioRoundsPerMatch
+	else Config.RoundsPerMatch
 
 -- Round state, rebuilt every round.
 local prompt: string = ""
 local seatOf: { [Player]: string } = {}
 local answerOf: { [string]: string } = {} -- seat -> answer text
-local voteOf: { [Player]: string } = {}   -- voter -> seat they accused
+local voteOf: { [Player]: string } = {}   -- voter -> seat OR Config.NoBotVote
 local botSeat: string? = nil
+local ghostSeat: string? = nil
 
 -- Match state. Unlike seats, points follow the PLAYER across the round
 -- reshuffles; a match is RoundsPerMatch rounds, then a podium and a reset.
@@ -87,14 +102,31 @@ local function standings(): { { name: string, userId: number, points: number } }
 	return rows
 end
 
-local function pickBotAnswer(taken: { [string]: boolean }): string
-	local options = shuffled(AnswerBank[prompt])
+local function pickFromPool(pool: { string }, taken: { [string]: boolean }): string
+	local options = shuffled(pool)
 	for _, candidate in options do
 		if not taken[string.lower(candidate)] then
 			return candidate
 		end
 	end
 	return options[1] -- everything collided; vanishingly unlikely
+end
+
+local warnedEmptyGhost: { [string]: boolean } = {}
+
+-- The ghost pool for a prompt. Falls back to the generated bank while the
+-- hand-written GhostBank bucket is still empty — playable, but the no-bot
+-- read is a coin flip there (see GhostBank header), so it warns once.
+local function ghostPool(): { string }
+	local bucket = GhostBank[prompt]
+	if bucket and #bucket > 0 then
+		return bucket
+	end
+	if not warnedEmptyGhost[prompt] then
+		warnedEmptyGhost[prompt] = true
+		warn(`[RoundService] GhostBank has no answers for "{prompt}" — falling back to AnswerBank`)
+	end
+	return AnswerBank[prompt]
 end
 
 local function runRound()
@@ -114,7 +146,7 @@ local function runRound()
 	end
 
 	-- Reset.
-	seatOf, answerOf, voteOf, botSeat = {}, {}, {}, nil
+	seatOf, answerOf, voteOf, botSeat, ghostSeat = {}, {}, {}, nil, nil
 	prompt = promptList[rng:NextInteger(1, #promptList)]
 	matchRound += 1
 
@@ -125,17 +157,28 @@ local function runRound()
 
 	-- Assign anonymous seats. Shuffling both lists means seat colour carries no
 	-- information across rounds — "Red" is a different person every time.
+	-- Humans cap at #seats - 1: the last colour ALWAYS belongs to the extra
+	-- seat, so the board is humans+1 every round and counting reveals nothing.
+	-- An 8th+ human sits this round out (spectator-voters are step 4).
 	local seats = shuffled(Config.SeatNames)
 	local order = shuffled(players)
+	local maxHumans = #seats - 1
+	while #order > maxHumans do
+		table.remove(order)
+	end
 	for index, player in order do
 		seatOf[player] = seats[index]
 	end
 
-	-- Does this round even have a bot? Sometimes not, so process of
-	-- elimination can't solve it.
+	-- The always-present extra seat. The only question is which pool fills it:
+	-- the bot (machine pool) or the ghost (human pool). Voters can't tell
+	-- which seat is the extra — that's the whole point.
 	local seatCount = #order
-	if rng:NextNumber() < Config.BotChance and seatCount < #seats then
-		botSeat = seats[seatCount + 1]
+	local extraSeat = seats[seatCount + 1]
+	if rng:NextNumber() < Config.BotChance then
+		botSeat = extraSeat
+	else
+		ghostSeat = extraSeat
 	end
 
 	-- ANSWER -------------------------------------------------------------
@@ -146,7 +189,7 @@ local function runRound()
 			seat = seat,
 			seconds = Config.AnswerSeconds,
 			round = matchRound,
-			roundsPerMatch = Config.RoundsPerMatch,
+			roundsPerMatch = ROUNDS_PER_MATCH,
 		})
 	end
 	countdown(Config.AnswerSeconds, "ANSWER", function()
@@ -165,17 +208,20 @@ local function runRound()
 		end
 	end
 
-	if botSeat then
-		-- Once in a while the bot just says nothing, like a human who timed out,
-		-- so a "(said nothing)" seat can't be read as guaranteed-human.
+	-- Fill the extra seat from its pool. The silence roll applies identically
+	-- to bot and ghost — if only the bot could time out, a silent extra seat
+	-- would be a tell.
+	local fillSeat = botSeat or ghostSeat
+	if fillSeat then
 		if rng:NextNumber() < Config.BotSilenceChance then
-			answerOf[botSeat] = Config.NoAnswerText
+			answerOf[fillSeat] = Config.NoAnswerText
 		else
 			local taken = {}
 			for _, text in answerOf do
 				taken[string.lower(text)] = true
 			end
-			answerOf[botSeat] = pickBotAnswer(taken)
+			local pool = if botSeat then AnswerBank[prompt] else ghostPool()
+			answerOf[fillSeat] = pickFromPool(pool, taken)
 		end
 	end
 
@@ -200,16 +246,17 @@ local function runRound()
 	end)
 
 	-- RESULT -------------------------------------------------------------
+	-- "No bot" votes land in the SAME tally as the seats (a ninth candidate,
+	-- in effect — DESIGN.md amendment): one plurality rule decides everything.
 	local tally: { [string]: number } = {}
-	for _, seat in voteOf do
-		tally[seat] = (tally[seat] or 0) + 1
+	for _, choice in voteOf do
+		tally[choice] = (tally[choice] or 0) + 1
 	end
 
-	-- Most-accused seat. `tally` iteration order is undefined, so the top score
-	-- is found first, then the seats holding it — a tie for the top is a SPLIT
-	-- lobby: nobody is voted out and the detectives get no lucky win off it.
-	-- (The old `count > best` pass silently resolved a tie to whichever seat
-	-- iteration happened to reach first.)
+	-- Strict plurality. `tally` iteration order is undefined, so the top score
+	-- is found first, then the choices holding it — a tie for the top is a
+	-- SPLIT lobby: nobody is voted out, no-bot isn't "called", and nobody gets
+	-- a lucky win off it.
 	local top = 0
 	for _, count in tally do
 		if count > top then
@@ -217,12 +264,14 @@ local function runRound()
 		end
 	end
 	local leaders = {}
-	for seat, count in tally do
+	for choice, count in tally do
 		if count == top then
-			table.insert(leaders, seat)
+			table.insert(leaders, choice)
 		end
 	end
-	local accused = if #leaders == 1 then leaders[1] else nil
+	local soleLeader = if #leaders == 1 then leaders[1] else nil
+	local lobbyCalledNoBot = soleLeader == Config.NoBotVote
+	local accused = if soleLeader ~= nil and not lobbyCalledNoBot then soleLeader else nil
 	local tied = #leaders > 1
 
 	local reveal = {}
@@ -230,23 +279,29 @@ local function runRound()
 		table.insert(reveal, { seat = seat, name = player.DisplayName })
 	end
 
-	-- Scoring (DESIGN.md step 1): the only rule so far is +PointsCorrectVote
-	-- for voting the actual bot. In a bot-free round nobody can score — the
-	-- "no bot" vote option that fixes that is step 2.
+	-- Scoring (DESIGN.md step 2): +PointsCorrectVote for voting the actual
+	-- bot; +PointsNoBotCall for voting "no bot" in a ghost round. Individual
+	-- calls score regardless of what the lobby's plurality decided.
 	local scorers = {}
-	if botSeat then
-		for player, seat in voteOf do
-			if seat == botSeat and pointsOf[player] then
-				pointsOf[player] += Config.PointsCorrectVote
-				table.insert(scorers, player.DisplayName)
-			end
+	for player, choice in voteOf do
+		if not pointsOf[player] then
+			continue
 		end
-		table.sort(scorers)
+		if botSeat and choice == botSeat then
+			pointsOf[player] += Config.PointsCorrectVote
+			table.insert(scorers, player.DisplayName)
+		elseif not botSeat and choice == Config.NoBotVote then
+			pointsOf[player] += Config.PointsNoBotCall
+			table.insert(scorers, player.DisplayName)
+		end
 	end
+	table.sort(scorers)
 
 	broadcast("RESULT", {
 		botSeat = botSeat,
+		ghostSeat = ghostSeat,
 		accused = accused,
+		lobbyCalledNoBot = lobbyCalledNoBot,
 		tied = tied,
 		tally = tally,
 		reveal = reveal,
@@ -257,13 +312,13 @@ local function runRound()
 		scorers = scorers,
 		scores = standings(),
 		round = matchRound,
-		roundsPerMatch = Config.RoundsPerMatch,
+		roundsPerMatch = ROUNDS_PER_MATCH,
 		seconds = Config.IntermissionSeconds,
 	})
 	task.wait(Config.IntermissionSeconds)
 
 	-- PODIUM -------------------------------------------------------------
-	if matchRound >= Config.RoundsPerMatch then
+	if matchRound >= ROUNDS_PER_MATCH then
 		broadcast("PODIUM", {
 			scores = standings(),
 			seconds = Config.PodiumSeconds,
@@ -282,21 +337,25 @@ Remotes.SubmitAnswer.OnServerEvent:Connect(function(player, text)
 	if answerOf[seat] then
 		return -- already answered; no take-backs
 	end
-	text = string.sub(text, 1, 120)
+	text = string.sub(text, 1, Config.MaxAnswerLength)
 	if #text == 0 then
 		return
 	end
 	answerOf[seat] = text
 end)
 
-Remotes.SubmitVote.OnServerEvent:Connect(function(player, seat)
-	if not seatOf[player] or typeof(seat) ~= "string" then
+Remotes.SubmitVote.OnServerEvent:Connect(function(player, choice)
+	if not seatOf[player] or typeof(choice) ~= "string" then
 		return
 	end
-	if seat == seatOf[player] then
+	if choice == seatOf[player] then
 		return -- can't vote for yourself
 	end
-	voteOf[player] = seat
+	-- A vote is a seat on this round's board, or the "no bot" call.
+	if choice ~= Config.NoBotVote and not answerOf[choice] then
+		return
+	end
+	voteOf[player] = choice
 end)
 
 Players.PlayerRemoving:Connect(function(player)
