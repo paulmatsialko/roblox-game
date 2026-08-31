@@ -114,3 +114,80 @@ MaxSeats          = 8   -- already implicit in SeatNames
 4. Spectator-voters + seat rotation (only matters at 9+, can trail).
 
 Each step is playtestable on its own; ship them in that order.
+
+---
+
+# Amendment — the ghost seat (decided 2026-08-31)
+
+Playtesting thinking exposed a structural leak in round composition: the bot
+was an EXTRA seat appended after the humans, so anyone who counts the player
+list solves "is there a bot?" by arithmetic (N answers = no bot, N+1 = bot),
+and a full 8-human lobby could never receive a bot at all — two round-type
+certainties, both violations of pillar 2. Fix decided the same day:
+
+## The rule
+
+**Every round shows exactly humans + 1 answers.** The extra seat is anonymous
+and shuffled like any other. Its author is one of two pools:
+
+- **Bot round:** the machine pool — the generated `AnswerBank` (unchanged).
+- **No-bot round:** the **ghost pool** — an answer genuinely written by a
+  human being, for this exact prompt, at some earlier time. Never by anyone
+  in the current lobby.
+
+"No bot this round" therefore keeps a crisp, honest meaning: *every answer on
+this board was written by a human.* The read becomes a true machine-vs-human
+judgment on one planted answer, and counting tells you nothing, ever.
+
+Rejected alternatives, for the record: accepting the count leak (dies the
+moment someone posts the trick in chat); having the bot replace a human's
+answer (the replaced player notices and becomes an informed voter); filling
+the ghost seat from the same generated bank as the bot (bot rounds and no-bot
+rounds become identically distributed — the no-bot call collapses to a coin
+flip *by construction*).
+
+## The ghost pool, two phases
+
+- **Phase 1 (ships with step 2):** `GhostBank` — a second per-prompt bank
+  whose answers are hand-written by actual humans (Pavlo + friends) genuinely
+  answering the prompts. NOT AI-authored, not persona-imitation — the pool's
+  entire value is that it is the real thing. ~6–8 answers per prompt suffices.
+- **Phase 2 (rides the pre-publish DataStore + filtering work):** harvest
+  real player answers as a side effect of play. Per-prompt buckets only — an
+  answer replays exclusively on the prompt it was written for, so fit is
+  structural. Gates at store time: Roblox text filter, non-empty, not
+  `(said nothing)`, length within the typing cap, not a duplicate of the
+  bucket. Serve rules: never to a lobby containing the answer's author
+  (store authorUserId; exclude), dedup against the live board, uniform
+  random pick — deliberately NO fooled-people-based promotion, because that
+  feedback loop selects for bot-looking human answers and erodes the very
+  distinction the mechanic depends on.
+
+## Consequences
+
+- **Seat cap:** humans cap at 7 seats; the 8th colour belongs to the extra
+  seat. The 8th+ human becomes the first spectator-voter when step 4 lands.
+- **Voting plurality:** "no bot" competes in the SAME plurality pool as the
+  seats (a ninth candidate, in effect). If it takes the strict plurality,
+  nobody is convicted — bot escapes, Decoy cannot score. One tally rule,
+  and a Decoy must out-perform the no-bot consensus, which is the intended
+  three-way game.
+- **Reveal copy** gains the new outcomes: bot round + no-bot plurality →
+  "the bot escaped"; no-bot round + no-bot plurality → "called it — all
+  human"; no-bot round + a seat convicted → the lobby whiffed on a human.
+
+## New/changed Config dials
+
+```
+MaxAnswerLength  = 60    -- typing cap; harvest gate mirrors it
+GhostPoolCap     = 150   -- phase 2, per prompt, evict oldest
+MaxSeats         = 8     -- unchanged, but now = 7 humans + the extra seat
+RoundsPerMatch   = 8     -- Studio override: 3, so playtests reach the podium
+```
+
+## Build-order impact
+
+Step 2 grows from "no-bot vote option" to: ghost-seat composition + GhostBank
+(phase 1) + no-bot vote option + tally/plurality rule + reveal copy + the
+Studio round-count override. Steps 3–4 unchanged. Phase 2 harvesting is NOT
+part of this milestone; it lands with the pre-publish pass.
