@@ -11,6 +11,7 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local player = Players.LocalPlayer
 local mySeat: string? = nil
 local voted = false
+local amDecoy = false -- the private tell (DESIGN.md step 3); only MY payload ever carries it
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoundUI"
@@ -189,6 +190,7 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			clearBoard()
 			voted = false
 			mySeat = data.seat
+			amDecoy = data.isDecoy == true
 			if data.round == 1 then
 				myPoints = 0 -- fresh match; the server reset its table at podium
 			end
@@ -197,9 +199,13 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			answerBox.Text = ""
 			answerBox.Visible = true
 			sendButton.Visible = true
-			status.Text = `you are {data.seat}. answer the prompt.`
+			status.Text = if amDecoy
+				then `you are {data.seat} — and the DECOY. get voted out as the bot. answer the prompt.`
+				else `you are {data.seat}. answer the prompt.`
 		elseif data.tick and answerBox.Visible then
-			status.Text = `you are {mySeat}. {data.tick}s left.`
+			status.Text = if amDecoy
+				then `you are {mySeat} — the DECOY. {data.tick}s left.`
+				else `you are {mySeat}. {data.tick}s left.`
 		end
 
 	elseif data.phase == "REVEAL" then
@@ -238,7 +244,7 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 				table.insert(lines, "the lobby called it")
 			elseif data.accused == data.ghostSeat and data.accused ~= nil then
 				table.insert(lines, `{data.accused} was a real answer from another lobby`)
-			elseif data.accused then
+			elseif data.accused and not data.decoyWinSeat then
 				table.insert(lines, `the lobby voted out a human`)
 			end
 		end
@@ -246,6 +252,11 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 			table.insert(lines, `the lobby voted out {data.accused}`)
 		elseif data.tied then
 			table.insert(lines, "the vote was split — no one was voted out")
+		end
+		-- The Jester twist (DESIGN.md step 3) — only ever present on a Decoy
+		-- WIN; a quiet Decoy round reveals nothing, by design.
+		if data.decoyWinSeat then
+			table.insert(lines, `{data.decoyWinSeat} was the DECOY — fooled you all (+{Config.PointsDecoyWin})`)
 		end
 		if data.scorers and #data.scorers > 0 then
 			table.insert(lines, `+points: {table.concat(data.scorers, ", ")}`)
@@ -256,7 +267,9 @@ Remotes.RoundState.OnClientEvent:Connect(function(data)
 		for _, entry in data.reveal do
 			table.insert(reveal, {
 				seat = entry.seat,
-				text = entry.name,
+				text = if entry.seat == data.decoyWinSeat
+					then `{entry.name} — THE DECOY`
+					else entry.name,
 			})
 		end
 		if data.botSeat then

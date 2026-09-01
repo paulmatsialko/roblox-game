@@ -40,6 +40,7 @@ local answerOf: { [string]: string } = {} -- seat -> answer text
 local voteOf: { [Player]: string } = {}   -- voter -> seat OR Config.NoBotVote
 local botSeat: string? = nil
 local ghostSeat: string? = nil
+local decoyPlayer: Player? = nil -- the Jester seat (DESIGN.md step 3); nil most rounds
 
 -- Match state. Unlike seats, points follow the PLAYER across the round
 -- reshuffles; a match is RoundsPerMatch rounds, then a podium and a reset.
@@ -146,7 +147,7 @@ local function runRound()
 	end
 
 	-- Reset.
-	seatOf, answerOf, voteOf, botSeat, ghostSeat = {}, {}, {}, nil, nil
+	seatOf, answerOf, voteOf, botSeat, ghostSeat, decoyPlayer = {}, {}, {}, nil, nil, nil
 	prompt = promptList[rng:NextInteger(1, #promptList)]
 	matchRound += 1
 
@@ -170,6 +171,14 @@ local function runRound()
 		seatOf[player] = seats[index]
 	end
 
+	-- THE DECOY (DESIGN.md step 3). Rolls INDEPENDENTLY of the bot — all four
+	-- bot×decoy combos are legal, and the Decoy never learns whether a real
+	-- bot is in play. Only with enough humans that a performance can hide in
+	-- the crowd; below that, casual mode (no role, scores still count).
+	if #order >= Config.DecoyMinHumans and rng:NextNumber() < Config.DecoyChance then
+		decoyPlayer = order[rng:NextInteger(1, #order)]
+	end
+
 	-- The always-present extra seat. The only question is which pool fills it:
 	-- the bot (machine pool) or the ghost (human pool). Voters can't tell
 	-- which seat is the extra — that's the whole point.
@@ -190,6 +199,9 @@ local function runRound()
 			seconds = Config.AnswerSeconds,
 			round = matchRound,
 			roundsPerMatch = ROUNDS_PER_MATCH,
+			-- The private tell. Only the Decoy's own payload carries it; nobody
+			-- else learns the role exists this round (nil is omitted on the wire).
+			isDecoy = if player == decoyPlayer then true else nil,
 		})
 	end
 	countdown(Config.AnswerSeconds, "ANSWER", function()
@@ -295,11 +307,26 @@ local function runRound()
 			table.insert(scorers, player.DisplayName)
 		end
 	end
+	-- Decoy payout (DESIGN.md step 3): the Decoy wins by being the SOLE
+	-- top-voted seat — `accused` already encodes strict plurality, so a tie or
+	-- a no-bot call pays nothing. A departed Decoy can't win (their seat left
+	-- `seatOf` with them). The role stays secret on a loss: the reveal flag is
+	-- only ever set on a win, so a quiet Decoy round is indistinguishable from
+	-- a roleless one — which is what keeps every conviction a three-way read.
+	local jester = decoyPlayer -- local snapshot so strict-mode narrowing holds
+	local decoySeat = if jester then seatOf[jester] else nil
+	local decoyWinSeat: string? = nil
+	if jester and decoySeat and accused == decoySeat and pointsOf[jester] then
+		decoyWinSeat = decoySeat
+		pointsOf[jester] += Config.PointsDecoyWin
+		table.insert(scorers, jester.DisplayName)
+	end
 	table.sort(scorers)
 
 	broadcast("RESULT", {
 		botSeat = botSeat,
 		ghostSeat = ghostSeat,
+		decoyWinSeat = decoyWinSeat,
 		accused = accused,
 		lobbyCalledNoBot = lobbyCalledNoBot,
 		tied = tied,
@@ -362,6 +389,9 @@ Players.PlayerRemoving:Connect(function(player)
 	seatOf[player] = nil
 	voteOf[player] = nil
 	pointsOf[player] = nil
+	if player == decoyPlayer then
+		decoyPlayer = nil -- a departed Decoy takes the role with them; no payout
+	end
 end)
 
 while true do

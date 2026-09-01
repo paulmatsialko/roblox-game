@@ -1,7 +1,8 @@
 # Handoff — continuing on a fresh machine
 
-Snapshot as of **2026-08-27** (last commit on this line of work: step 1 of
-DESIGN.md). Read this first, then DESIGN.md, then README.md as needed.
+Snapshot as of **2026-09-01** (last commit on this line of work: step 3 of
+DESIGN.md, the Decoy). Read this first, then DESIGN.md, then README.md as
+needed.
 
 ## Where the project stands
 
@@ -14,12 +15,19 @@ DESIGN.md). Read this first, then DESIGN.md, then README.md as needed.
 - **Step 2 + the ghost seat are IMPLEMENTED but NOT YET PLAYTESTED**
   (08-31): no-bot vote option, one-pool-of-two extra seat, shared plurality
   tally, new reveal copy, 60-char answer cap, Studio matches run 3 rounds.
+- **Step 3, the Decoy, is IMPLEMENTED but NOT YET PLAYTESTED** (09-01):
+  with 4+ seated humans, 50% of rounds secretly pick one as the Decoy
+  (private line in their ANSWER status, countdown ticks included). Wins +7
+  by being the SOLE top-voted seat; the twist is revealed ONLY on a win —
+  a quiet Decoy round is indistinguishable from a roleless one, on
+  purpose. Rolls independently of the bot; a departed Decoy takes the role
+  with them. Dials: `DecoyChance` / `DecoyMinHumans` / `PointsDecoyWin`.
 - **`GhostBank` is scaffolded EMPTY** — 37 prompt buckets awaiting
   HUMAN-written answers (Pavlo + friends; not AI-written — see the file
   header for why). Until filled, ghost rounds fall back to the generated
   bank with a one-time warn: playable, but the no-bot read is a coin flip.
 
-## First tasks: fill the GhostBank + playtest step 2
+## First tasks: fill the GhostBank + playtest steps 2 AND 3
 
 1. **Write ghost answers** — open `src/ServerStorage/GhostBank.luau`, answer
    prompts genuinely as yourself, 6-8 each, under 60 chars. Partial filling
@@ -34,9 +42,21 @@ DESIGN.md). Read this first, then DESIGN.md, then README.md as needed.
    - Vote no-bot in a bot round -> nothing; if no-bot takes the plurality,
      the result reads "the lobby called no-bot — the bot escaped".
    - Ties still convict nobody.
-3. Any red errors: server window -> View -> Output.
+3. **Playtest step 3** (Test -> Clients and Servers -> Players: **4** — the
+   Decoy needs 4+ humans, so 2 clients never roll it):
+   - Across a few rounds (~50% roll), exactly ONE client's status reads
+     "…and the DECOY. get voted out as the bot." — the other three see the
+     normal line, and nothing anywhere else hints a Decoy exists.
+   - Everyone votes the Decoy's seat -> the result line reads
+     "<Seat> was the DECOY — fooled you all (+7)", the reveal row is
+     tagged "— THE DECOY", and their score jumps +7.
+   - A round where the Decoy is NOT sole-top-voted (or ties) reveals
+     nothing Decoy-related at all — the important negative check.
+   - With only 2-3 clients seated, the Decoy line must never appear.
+4. Any red errors: server window -> View -> Output.
 
-Then continue the DESIGN.md build order: **step 3 = the Decoy**.
+Then continue the DESIGN.md build order: **step 4 = spectator-voters**
+(9th+ human votes without a seat).
 
 Two facts the 08-29 session surfaced, still true:
 

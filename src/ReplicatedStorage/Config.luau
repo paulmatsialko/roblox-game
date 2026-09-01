@@ -33,6 +33,15 @@ return {
 	PointsNoBotCall = 3,
 	PodiumSeconds = 12,
 
+	-- The Decoy (DESIGN.md step 3) — the Jester: a secret per-round role that
+	-- WINS by being voted out as the bot. Rolls independently of the bot (all
+	-- four combos are legal), only with enough humans that the role can hide.
+	-- The payout is deliberately large: it's rare, it's hard, and its EV must
+	-- beat quietly farming +3s or nobody performs.
+	DecoyChance = 0.5,
+	DecoyMinHumans = 4,
+	PointsDecoyWin = 7,
+
 	-- Typing cap, and the phase-2 harvest gate mirrors it: answers are short
 	-- by design — an unlimited box turns essay-length into an "obviously
 	-- human" flex that trivializes the read (DESIGN.md amendment).
